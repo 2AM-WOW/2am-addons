@@ -1,0 +1,66 @@
+name: CurseForge
+
+# Uploads a release's zip to the CurseForge project: on every published release, or by hand for a given tag.
+# Needs the repository secret CF_API_TOKEN and CF_PROJECT_ID (a variable or a secret).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload (empty = the latest release)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: curseforge-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Upload to CurseForge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID || secrets.CF_PROJECT_ID }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_TYPE: ${{ github.event.release.prerelease && 'beta' || 'release' }}
+        run: |
+          set -euo pipefail
+          [ -n "$CF_API_TOKEN" ] && [ -n "$CF_PROJECT_ID" ] || { echo "::error::CF_API_TOKEN secret or CF_PROJECT_ID variable is not set"; exit 1; }
+          api=https://wow.curseforge.com/api
+          # (the token goes to curl through a config on stdin, never on its command line)
+          cf() { curl -sS -K <(printf 'header = "X-Api-Token: %s"\n' "$CF_API_TOKEN") "$@"; }
+
+          [ -n "$TAG" ] || TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "Release $TAG"
+
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir dl
+          zip=$(find dl -name '*.zip' | head -n 1)
+          [ -f "$zip" ] || { echo "::error::no zip in release $TAG"; exit 1; }
+
+          # CurseForge's game version: its newest ID for the core's Interface number.
+          interface=$(unzip -p "$zip" 2AM/2AM.toc | tr -d '\r' | sed -n 's/^## Interface: *\([0-9]*\).*/\1/p' | head -n 1)
+          version=$(cf -f "$api/game/versions" | jq --arg v "$interface" '[.[] | select(.apiVersion == $v)] | max_by(.id) | .id // empty')
+          [ -n "$version" ] || { echo "::error::CurseForge has no game version for interface $interface"; exit 1; }
+
+          # The changelog: the release's notes without the last line on where to extract the zip.
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+          meta=$(jq -n --arg body "$body" --arg name "2AM $TAG" --arg type "$RELEASE_TYPE" --argjson version "$version" \
+            '{changelog: ($body | sub("\\s*Extract into `World of Warcraft[^\\n]*\\s*$"; "")),
+              changelogType: "markdown", displayName: $name, gameVersions: [$version], releaseType: $type}')
+
+          code=$(cf -o answer.json -w '%{http_code}' --form-string "metadata=$meta" -F "file=@$zip" \
+            "$api/projects/$CF_PROJECT_ID/upload-file")
+          if [ "$code" != 200 ]; then
+            echo "::error::CurseForge refused $TAG ($code): $(cat answer.json)"
+            exit 1
+          fi
+          id=$(jq -r .id answer.json)
+          echo "Uploaded $TAG (interface $interface) as CurseForge file $id"
+          echo "Uploaded **$TAG** as CurseForge file $id (interface $interface, $RELEASE_TYPE)." >> "$GITHUB_STEP_SUMMARY"
