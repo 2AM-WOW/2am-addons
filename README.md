@@ -174,6 +174,10 @@ If you use a RestedXP guide, 2AM's route goes to that guide's current step, with
 
 The chat window in 2AM's look: the tabs on a bar, the typing line as a bar, and the chat's buttons beside it.
 
+## For addon authors
+
+Your addon can send 2AM's route somewhere, follow what the route is doing, and ask how far a walk is. [API.md](API.md) has every function, with examples.
+
 ## Credits
 
 2AM is free software under the GPL-3.0. It builds on data from Efficient Games (EG Link output, https://efficient.games, licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/; adapted), QuestieDB (GPL-3.0), CMaNGOS classic-db (GPL-3.0), Shortest Path Forever (GPL-3.0), InFlight (MIT) and OpenMap (MIT), with ideas from Starfall Trail (MIT) and AVR (GPL-3.0); it bundles Ace3 (BSD) and the Inter font (SIL OFL 1.1). The full credits and licences are in `2AM/CREDITS.txt` in the download. World of Warcraft and its content are Blizzard Entertainment's.
